@@ -2,37 +2,35 @@ package services
 
 import (
 	"github.com/microsoft/wmi/pkg/base/host"
-	"go.uber.org/zap"
 )
 
 type MetricService interface {
-	getMemories()
-	getDisks()
-	getProcessors()
-	getSystems()
-	getUserInfo()
-	GetBasicInfo()
-	GetDetailInfo()
+	getMemories() (*MemoryInfo, error)
+	getDisks() ([]*DiskUsageInfo, error)
+	getProcessors() (uint64, error)
+	getSystems() (*SystemInfo, error)
+	getUserInfo() (*UserInfo, error)
+	GetBasicInfo() (*BasicInfo, error)
+	GetDetailInfo() (*DetailInfo, error)
 }
 
 type metrics struct {
-	whost  *host.WmiHost
-	logger *zap.Logger
+	whost *host.WmiHost
 }
 
 type BasicInfo struct {
-	UserInfo   *UserInfo
-	SystemInfo *SystemInfo
+	UserInfo   *UserInfo   `json:"user_info"`
+	SystemInfo *SystemInfo `json:"system_info"`
 }
 
 type DetailInfo struct {
-	MemoryInfo    *MemoryInfo
-	DiskUsageInfo []*DiskUsageInfo
-	Processors    uint64
+	MemoryInfo    *MemoryInfo      `json:"memory_info"`
+	DiskUsageInfo []*DiskUsageInfo `json:"disk_usage_info"`
+	Processors    uint64           `json:"processors"`
 }
 
-func New(whost *host.WmiHost, logger *zap.Logger) *metrics {
-	return &metrics{whost: whost, logger: logger}
+func New(whost *host.WmiHost) *metrics {
+	return &metrics{whost: whost}
 }
 
 func (m *metrics) getMemories() (*MemoryInfo, error) {
