@@ -12,7 +12,7 @@ type UserInfo struct {
 	SID      string `json:"sid"`
 }
 
-func getUserInfo(whost *host.WmiHost) ([]*UserInfo, error) {
+func getUserInfo(whost *host.WmiHost) (*UserInfo, error) {
 	queryBuilder := wmi.NewWMIQueryBuilder("Win32_UserAccount").
 		AddFilter("Status", "OK").
 		AddSelectFields([]string{"Domain", "FullName", "Name", "SID"})
@@ -25,7 +25,7 @@ func getUserInfo(whost *host.WmiHost) ([]*UserInfo, error) {
 	}
 	defer instances.Close()
 
-	var users []*UserInfo
+	var user *UserInfo
 
 	for _, instance := range instances {
 		userInfo := &UserInfo{}
@@ -53,8 +53,8 @@ func getUserInfo(whost *host.WmiHost) ([]*UserInfo, error) {
 			}
 		}
 
-		users = append(users, userInfo)
+		user = userInfo
 	}
 
-	return users, nil
+	return user, nil
 }
