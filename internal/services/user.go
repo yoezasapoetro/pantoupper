@@ -2,146 +2,58 @@ package services
 
 import (
 	"github.com/microsoft/wmi/pkg/base/host"
-	"github.com/microsoft/wmi/pkg/base/query"
-	wmi "github.com/microsoft/wmi/pkg/wmiinstance"
-	"github.com/microsoft/wmi/server2019/root/cimv2"
+	"github.com/yoezasapoetro/pantoupper/pkg/wmi"
 )
 
-type User struct {
-	Domain   string
-	FullName string
-	Name     string
-	SID      string
+type UserInfo struct {
+	Domain   string `json:"domain"`
+	FullName string `json:"full_name"`
+	Name     string `json:"name"`
+	SID      string `json:"sid"`
 }
 
-func createWinUser() *User {
-	return &User{}
-}
+func getUserInfo(whost *host.WmiHost) ([]*UserInfo, error) {
+	queryBuilder := wmi.NewWMIQueryBuilder("Win32_UserAccount").
+		AddFilter("Status", "OK").
+		AddSelectFields([]string{"Domain", "FullName", "Name", "SID"})
 
-func (wu *User) SetDomain(domain string) *User {
-	wu.Domain = domain
+	wmiHandler := wmi.NewWMIHandler(whost).Builder(queryBuilder)
 
-	return wu
-}
-
-func (wu *User) SetFullName(fullName string) *User {
-	wu.FullName = fullName
-
-	return wu
-}
-
-func (wu *User) SetName(name string) *User {
-	wu.Name = name
-
-	return wu
-}
-
-func (wu *User) SetSID(sid string) *User {
-	wu.SID = sid
-
-	return wu
-}
-
-type UserAccount struct {
-	*cimv2.Win32_UserAccount
-}
-
-type UserInfoExtraction struct {
-	instance *UserAccount
-	errorBag []error
-	user     *User
-}
-
-func createUserAccount(instance *wmi.WmiInstance) (*UserAccount, error) {
-	wmivm, err := cimv2.NewWin32_UserAccountEx1(instance)
+	instances, err := wmiHandler.QueryInstances()
 	if err != nil {
 		return nil, err
 	}
-	return &UserAccount{wmivm}, nil
-}
+	defer instances.Close()
 
-func makeUserInfoExtraction(
-	instance *wmi.WmiInstance,
-) *UserInfoExtraction {
-	currentInstance, err := createUserAccount(instance)
-	_instance := &UserInfoExtraction{
-		instance: currentInstance,
-		errorBag: make([]error, 0),
-		user:     createWinUser(),
-	}
+	var users []*UserInfo
 
-	if err != nil {
-		_instance.errorBag = append(_instance.errorBag, err)
-	}
+	for _, instance := range instances {
+		userInfo := &UserInfo{}
+		propertyBuilder := wmi.NewWMIPropertyBuilder(instance, userInfo).
+			GetInstanceProperty("Domain").
+			GetInstanceProperty("FullName").
+			GetInstanceProperty("Name").
+			GetInstanceProperty("SID")
 
-	return _instance
-}
-
-func (uie *UserInfoExtraction) GetUser() *UserInfoExtraction {
-	domain, err := uie.instance.GetPropertyDomain()
-	if err != nil {
-		uie.errorBag = append(uie.errorBag, err)
-	} else {
-		uie.user.SetDomain(domain)
-	}
-
-	fullName, err := uie.instance.GetPropertyFullName()
-	if err != nil {
-		uie.errorBag = append(uie.errorBag, err)
-	} else {
-		uie.user.SetFullName(fullName)
-	}
-
-	name, err := uie.instance.GetPropertyName()
-	if err != nil {
-		uie.errorBag = append(uie.errorBag, err)
-	} else {
-		uie.user.SetName(name)
-	}
-
-	sid, err := uie.instance.GetPropertySID()
-	if err != nil {
-		uie.errorBag = append(uie.errorBag, err)
-	} else {
-		uie.user.SetSID(sid)
-	}
-
-	return uie
-}
-
-func (uie *UserInfoExtraction) Extract() (*User, error) {
-	for _, err := range uie.errorBag {
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return uie.user, nil
-}
-
-func GetUserInfo(whost *host.WmiHost) ([]*User, error) {
-	q := query.NewWmiQuery("Win32_UserAccount")
-	q.AddFilterWithComparer("Status", "OK", query.Equals)
-
-	winUserInstances, err := instanceHandler(whost, q)
-	if err != nil {
-		return nil, err
-	}
-
-	defer winUserInstances.Close()
-
-	var users []*User
-
-	for _, winUserTmp := range winUserInstances {
-		user, err := makeUserInfoExtraction(winUserTmp).
-			GetUser().
-			Extract()
-
+		properties, err := propertyBuilder.GetProperties()
 		if err != nil {
 			return nil, err
 		}
 
-		users = append(users, user)
+		for _, property := range properties {
+			switch property.Name {
+			case "Domain":
+				userInfo.Domain = property.Value.(string)
+			case "FullName":
+				userInfo.FullName = property.Value.(string)
+			case "Name":
+				userInfo.Name = property.Value.(string)
+			case "SID":
+				userInfo.SID = property.Value.(string)
+			}
+		}
+
+		users = append(users, userInfo)
 	}
 
 	return users, nil

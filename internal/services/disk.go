@@ -4,179 +4,94 @@ import (
 	"slices"
 
 	"github.com/microsoft/wmi/pkg/base/host"
-	"github.com/microsoft/wmi/pkg/base/query"
-	wmi "github.com/microsoft/wmi/pkg/wmiinstance"
 	"github.com/microsoft/wmi/server2019/root/cimv2"
+	"github.com/yoezasapoetro/pantoupper/pkg/wmi"
 )
 
 type DiskUsage struct {
-	Name             string
-	FreeMegabytes    uint32
-	PercentFreeSpace uint32
+	Name string `json:"name"`
 }
 
-func createDiskUsage() *DiskUsage {
-	return &DiskUsage{}
-}
-
-func (d *DiskUsage) SetFreeMegabytes(freeMegabytes uint32) {
-	d.FreeMegabytes = freeMegabytes
-}
-
-func (d *DiskUsage) SetPercentFreeSpace(percentFreeSpace uint32) {
-	d.PercentFreeSpace = percentFreeSpace
-}
-
-func (d *DiskUsage) SetName(name string) {
-	d.Name = name
-}
-
-type PerfLogicalDisk struct {
-	*cimv2.Win32_PerfFormattedData_PerfDisk_LogicalDisk
+type DiskUsageInfo struct {
+	DiskUsage
+	FreeMegabytes    uint32 `json:"free_megabytes"`
+	PercentFreeSpace uint32 `json:"percent_free_space"`
 }
 
 type LogicalDisk struct {
 	*cimv2.Win32_LogicalDisk
 }
 
-func createPerfLogicalDisk(instance *wmi.WmiInstance) (*PerfLogicalDisk, error) {
-	wmivm, err := cimv2.NewWin32_PerfFormattedData_PerfDisk_LogicalDiskEx1(instance)
+func getLogicalDisks(whost *host.WmiHost) ([]*DiskUsageInfo, error) {
+	// Get volume disks first to filter only actual volumes
+	volumeQueryBuilder := wmi.NewWMIQueryBuilder("Win32_LogicalDisk").
+		AddSelectFields([]string{"Name"})
+
+	volumeWmiHandler := wmi.NewWMIHandler(whost).Builder(volumeQueryBuilder)
+
+	volumeInstances, err := volumeWmiHandler.QueryInstances()
 	if err != nil {
 		return nil, err
 	}
-	return &PerfLogicalDisk{wmivm}, nil
-}
-
-func createLogicalDisk(instance *wmi.WmiInstance) (*LogicalDisk, error) {
-	wmivm, err := cimv2.NewWin32_LogicalDiskEx1(instance)
-	if err != nil {
-		return nil, err
-	}
-	return &LogicalDisk{wmivm}, nil
-}
-
-type PerfLogicalDiskExtraction struct {
-	instance *PerfLogicalDisk
-	errorBag []error
-	disk     *DiskUsage
-}
-
-func makePerfLogicalDiskExtraction(instance *wmi.WmiInstance) *PerfLogicalDiskExtraction {
-	diskInstance, err := createPerfLogicalDisk(instance)
-	_instance := &PerfLogicalDiskExtraction{
-		instance: diskInstance,
-		errorBag: make([]error, 0),
-		disk:     createDiskUsage(),
-	}
-
-	if err != nil {
-		_instance.errorBag = append(_instance.errorBag, err)
-	}
-	return _instance
-}
-
-func (l *PerfLogicalDiskExtraction) GetName() *PerfLogicalDiskExtraction {
-	name, err := l.instance.GetPropertyName()
-	if err != nil {
-		l.errorBag = append(l.errorBag, err)
-	} else {
-		l.disk.SetName(name)
-	}
-
-	return l
-}
-
-func (l *PerfLogicalDiskExtraction) GetFreeMegabytes() *PerfLogicalDiskExtraction {
-	freeMegabytesVar, err := l.instance.GetProperty("FreeMegabytes")
-	if err != nil {
-		l.errorBag = append(l.errorBag, err)
-	} else {
-		freeMegabytes := freeMegabytesVar.(int32)
-
-		l.disk.SetFreeMegabytes(uint32(freeMegabytes))
-	}
-
-	return l
-}
-
-func (l *PerfLogicalDiskExtraction) GetPercentFreeSpace() *PerfLogicalDiskExtraction {
-	percentFreeSpaceVar, err := l.instance.GetProperty("PercentFreeSpace")
-	if err != nil {
-		l.errorBag = append(l.errorBag, err)
-	} else {
-		percentFreeSpace := percentFreeSpaceVar.(int32)
-
-		l.disk.SetPercentFreeSpace(uint32(percentFreeSpace))
-	}
-
-	return l
-}
-
-func (l *PerfLogicalDiskExtraction) Extract() (*DiskUsage, error) {
-	for _, err := range l.errorBag {
-		return nil, err
-	}
-
-	return l.disk, nil
-}
-
-func getVolumeDisk(whost *host.WmiHost) ([]string, error) {
-	q := query.NewWmiQuery("Win32_LogicalDisk")
-
-	diskInstances, err := instanceHandler(whost, q)
-	if err != nil {
-		return nil, err
-	}
-
-	defer diskInstances.Close()
+	defer volumeInstances.Close()
 
 	var volumeDisks []string
+	for _, instance := range volumeInstances {
+		logicalDisk := &LogicalDisk{}
+		propertyBuilder := wmi.NewWMIPropertyBuilder(instance, logicalDisk).
+			GetInstanceProperty("Name")
 
-	for _, tmp := range diskInstances {
-		diskInstance, err := createLogicalDisk(tmp)
+		properties, err := propertyBuilder.GetProperties()
 		if err != nil {
 			return nil, err
 		}
 
-		volumeDisk, err := diskInstance.GetPropertyName()
-		if err != nil {
-			return nil, err
+		for _, property := range properties {
+			if property.Name == "Name" {
+				volumeDisks = append(volumeDisks, property.Value.(string))
+			}
 		}
-
-		volumeDisks = append(volumeDisks, volumeDisk)
 	}
 
-	return volumeDisks, nil
-}
+	// Get performance data for disks
+	perfQueryBuilder := wmi.NewWMIQueryBuilder("Win32_PerfFormattedData_PerfDisk_LogicalDisk").
+		AddSelectFields([]string{"Name", "FreeMegabytes", "PercentFreeSpace"})
 
-func GetLogicalDisks(whost *host.WmiHost) (disks []*DiskUsage, err error) {
-	volumeDisks, err := getVolumeDisk(whost)
+	perfWmiHandler := wmi.NewWMIHandler(whost).Builder(perfQueryBuilder)
+
+	perfInstances, err := perfWmiHandler.QueryInstances()
 	if err != nil {
 		return nil, err
 	}
+	defer perfInstances.Close()
 
-	q := query.NewWmiQuery("Win32_PerfFormattedData_PerfDisk_LogicalDisk")
+	var disks []*DiskUsageInfo
+	for _, instance := range perfInstances {
+		diskInfo := &DiskUsageInfo{}
+		propertyBuilder := wmi.NewWMIPropertyBuilder(instance, diskInfo).
+			GetInstanceProperty("Name").
+			GetInstanceProperty("FreeMegabytes").
+			GetInstanceProperty("PercentFreeSpace")
 
-	diskInstances, err := instanceHandler(whost, q)
-	if err != nil {
-		return nil, err
-	}
-
-	defer diskInstances.Close()
-
-	for _, tmp := range diskInstances {
-		disk, err := makePerfLogicalDiskExtraction(tmp).
-			GetName().
-			GetFreeMegabytes().
-			GetPercentFreeSpace().
-			Extract()
-
+		properties, err := propertyBuilder.GetProperties()
 		if err != nil {
 			return nil, err
 		}
 
-		if ok := slices.Contains(volumeDisks, disk.Name); ok {
-			disks = append(disks, disk)
+		for _, property := range properties {
+			switch property.Name {
+			case "Name":
+				diskInfo.Name = property.Value.(string)
+			case "FreeMegabytes":
+				diskInfo.FreeMegabytes = property.Value.(uint32)
+			case "PercentFreeSpace":
+				diskInfo.PercentFreeSpace = property.Value.(uint32)
+			}
+		}
+
+		// Only include disks that are actual volumes
+		if slices.Contains(volumeDisks, diskInfo.Name) {
+			disks = append(disks, diskInfo)
 		}
 	}
 

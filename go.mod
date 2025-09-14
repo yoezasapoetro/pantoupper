@@ -1,4 +1,4 @@
-module github.com/yoezasapoetro/mobile-pc-monitor
+module github.com/yoezasapoetro/pantoupper
 
 go 1.24.5
 

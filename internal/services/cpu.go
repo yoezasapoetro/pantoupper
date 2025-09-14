@@ -1,109 +1,54 @@
 package services
 
 import (
-	"strconv"
-
 	"github.com/microsoft/wmi/pkg/base/host"
 	"github.com/microsoft/wmi/pkg/base/query"
-	wmi "github.com/microsoft/wmi/pkg/wmiinstance"
 	"github.com/microsoft/wmi/server2019/root/cimv2"
+	wmi "github.com/yoezasapoetro/pantoupper/pkg/wmi"
 )
 
-type ProcessorUnit struct {
-	LoadPercentage uint64
-}
-
-func createProcessorUnit() *ProcessorUnit {
-	return &ProcessorUnit{}
-}
-
-func (p *ProcessorUnit) SetLoadPercentage(loadPercentage uint64) {
-	p.LoadPercentage = loadPercentage
+type ProcessorInfo struct {
+	LoadPercentage uint64 `json:"load_percentage"`
 }
 
 type Processor struct {
 	*cimv2.Win32_PerfFormattedData_PerfOS_Processor
 }
 
-func createProcessor(instance *wmi.WmiInstance) (*Processor, error) {
-	wmivm, err := cimv2.NewWin32_PerfFormattedData_PerfOS_ProcessorEx1(instance)
-	if err != nil {
-		return nil, err
-	}
-	return &Processor{wmivm}, nil
-}
+func getProcessors(whost *host.WmiHost) (processorPercentage uint64, err error) {
+	builder := wmi.NewWMIQueryBuilder("Win32_PerfFormattedData_PerfOS_Processor").
+		AddFilterWithComparer("Name", "_Total", query.Like).
+		AddSelectFields(wmi.WMIQuerySelectFields{"PercentProcessorTime"})
 
-type ProcessorExtraction struct {
-	instance  *Processor
-	errorBag  []error
-	processor *ProcessorUnit
-}
+	wmiHandler := wmi.NewWMIHandler(whost).Builder(builder)
 
-func makeProcExtraction(instance *wmi.WmiInstance) *ProcessorExtraction {
-	procInstance, err := createProcessor(instance)
-	_instance := &ProcessorExtraction{
-		instance:  procInstance,
-		errorBag:  []error{},
-		processor: createProcessorUnit(),
-	}
-
-	if err != nil {
-		_instance.errorBag = append(_instance.errorBag, err)
-	}
-
-	return _instance
-}
-
-func (p *ProcessorExtraction) GetLoadPercentage() *ProcessorExtraction {
-	loadPercentageVar, err := p.instance.GetProperty("PercentProcessorTime")
-
-	if err != nil {
-		p.errorBag = append(p.errorBag, err)
-	} else {
-		loadPercentage, err := strconv.ParseUint(loadPercentageVar.(string), 10, 64)
-
-		if err != nil {
-			p.processor.SetLoadPercentage(0)
-		} else {
-			p.processor.SetLoadPercentage(loadPercentage)
-		}
-	}
-
-	return p
-}
-
-func (p *ProcessorExtraction) Extract() (*ProcessorUnit, error) {
-	for _, err := range p.errorBag {
-		return nil, err
-	}
-
-	return p.processor, nil
-}
-
-func GetProcessor(whost *host.WmiHost) (processorPercentage uint64, err error) {
-	selectList := []string{"PercentProcessorTime"}
-	q := query.NewWmiQueryWithSelectList("Win32_PerfFormattedData_PerfOS_Processor", selectList)
-	q.AddFilterWithComparer("Name", "_Total", query.Like)
-
-	procInstances, err := instanceHandler(whost, q)
+	instances, err := wmiHandler.QueryInstances()
 	if err != nil {
 		return 0, err
 	}
 
-	defer procInstances.Close()
+	defer instances.Close()
 
 	processorPercentage = 0
+	var propertyBuilder *wmi.WMIPropertyBuilder
 
-	for _, tmp := range procInstances {
-		procs, err := makeProcExtraction(tmp).
-			GetLoadPercentage().
-			Extract()
+	for _, tmp := range instances {
+		processor := &Processor{}
 
+		propertyBuilder = wmi.NewWMIPropertyBuilder(tmp, processor).
+			GetInstanceProperty("PercentProcessorTime")
+
+		properties, err := propertyBuilder.GetProperties()
 		if err != nil {
 			return 0, err
 		}
 
-		processorPercentage += procs.LoadPercentage
+		for _, property := range properties {
+			if property.Name == "PercentProcessorTime" {
+				val := property.Value
+				processorPercentage += val.(uint64)
+			}
+		}
 	}
 
 	return processorPercentage, nil
