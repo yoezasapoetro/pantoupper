@@ -1,19 +1,26 @@
 package services
 
 import (
-	"slices"
-
 	"github.com/microsoft/wmi/pkg/base/host"
+	basewmi "github.com/microsoft/wmi/pkg/wmiinstance"
 	"github.com/microsoft/wmi/server2019/root/cimv2"
-	"github.com/yoezasapoetro/pantoupper/pkg/wmi"
+	wmi "github.com/yoezasapoetro/pantoupper/pkg/wmi"
 )
 
 type DiskUsage struct {
 	Name string `json:"name"`
+	Size uint64 `json:"size"`
 }
 
 type DiskUsageInfo struct {
-	DiskUsage
+	Name             string `json:"name"`
+	FreeMegabytes    uint32 `json:"free_megabytes"`
+	PercentFreeSpace uint32 `json:"percent_free_space"`
+}
+
+type DiskInfo struct {
+	Name             string `json:"name"`
+	Size             uint64 `json:"size"`
 	FreeMegabytes    uint32 `json:"free_megabytes"`
 	PercentFreeSpace uint32 `json:"percent_free_space"`
 }
@@ -22,78 +29,147 @@ type LogicalDisk struct {
 	*cimv2.Win32_LogicalDisk
 }
 
-func getLogicalDisks(whost *host.WmiHost) ([]*DiskUsageInfo, error) {
-	// Get volume disks first to filter only actual volumes
-	volumeQueryBuilder := wmi.NewWMIQueryBuilder("Win32_LogicalDisk").
-		AddSelectFields([]string{"Name"})
+type PerfLogicalDisk struct {
+	*cimv2.Win32_PerfFormattedData_PerfDisk_LogicalDisk
+}
 
-	volumeWmiHandler := wmi.NewWMIHandler(whost).Builder(volumeQueryBuilder)
+type DiskDrive struct {
+	*cimv2.Win32_DiskDrive
+}
 
-	volumeInstances, err := volumeWmiHandler.QueryInstances()
+type DiskPartition struct {
+	*cimv2.Win32_DiskDriveToDiskPartition
+}
+
+func diskDriveEx1(baseinstance *basewmi.WmiInstance) (*DiskDrive, error) {
+	wmivm, err := cimv2.NewWin32_DiskDriveEx1(baseinstance)
 	if err != nil {
 		return nil, err
 	}
-	defer volumeInstances.Close()
 
-	var volumeDisks []string
-	for _, instance := range volumeInstances {
-		logicalDisk := &LogicalDisk{}
-		propertyBuilder := wmi.NewWMIPropertyBuilder(instance, logicalDisk).
-			GetInstanceProperty("Name")
+	return &DiskDrive{wmivm}, nil
+}
 
-		properties, err := propertyBuilder.GetProperties()
+func logicalDiskEx1(baseinstance *basewmi.WmiInstance) (*LogicalDisk, error) {
+	wmivm, err := cimv2.NewWin32_LogicalDiskEx1(baseinstance)
+	if err != nil {
+		return nil, err
+	}
+
+	return &LogicalDisk{wmivm}, nil
+}
+
+func perfLogicalDiskEx1(baseinstance *basewmi.WmiInstance) (*PerfLogicalDisk, error) {
+	wmivm, err := cimv2.NewWin32_PerfFormattedData_PerfDisk_LogicalDiskEx1(baseinstance)
+	if err != nil {
+		return nil, err
+	}
+
+	return &PerfLogicalDisk{wmivm}, nil
+}
+
+func getDiskUsage(whost *host.WmiHost) ([]DiskUsage, error) {
+	diskQueryBuilder := wmi.NewWMIQueryBuilder("Win32_LogicalDisk").
+		AddSelectFields("Name", "BlockSize", "Size")
+
+	instances, err := wmi.NewWMIHandler(whost).
+		QueryBuilder(diskQueryBuilder).
+		QueryInstances()
+
+	if err != nil {
+		return nil, err
+	}
+	defer instances.Close()
+
+	var diskUsages []DiskUsage
+	for _, instance := range instances {
+		diskUsage := DiskUsage{}
+		inst, err := logicalDiskEx1(instance)
 		if err != nil {
 			return nil, err
 		}
 
-		for _, property := range properties {
-			if property.Name == "Name" {
-				volumeDisks = append(volumeDisks, property.Value.(string))
-			}
+		err = wmi.NewWMIPropertyBuilder(inst, &diskUsage).
+			GetInstanceProperty("Name").
+			GetInstanceProperty("BlockSize").
+			GetInstanceProperty("Size").
+			Extract()
+
+		if err != nil {
+			return nil, err
 		}
+
+		diskUsages = append(diskUsages, diskUsage)
 	}
 
-	// Get performance data for disks
+	return diskUsages, nil
+}
+
+func getDiskUsageInfo(whost *host.WmiHost) ([]DiskUsageInfo, error) {
 	perfQueryBuilder := wmi.NewWMIQueryBuilder("Win32_PerfFormattedData_PerfDisk_LogicalDisk").
-		AddSelectFields([]string{"Name", "FreeMegabytes", "PercentFreeSpace"})
+		AddSelectFields("Name", "FreeMegabytes", "PercentFreeSpace")
 
-	perfWmiHandler := wmi.NewWMIHandler(whost).Builder(perfQueryBuilder)
+	instances, err := wmi.NewWMIHandler(whost).
+		QueryBuilder(perfQueryBuilder).
+		QueryInstances()
 
-	perfInstances, err := perfWmiHandler.QueryInstances()
 	if err != nil {
 		return nil, err
 	}
-	defer perfInstances.Close()
+	defer instances.Close()
+	var diskUsageInfos []DiskUsageInfo
 
-	var disks []*DiskUsageInfo
-	for _, instance := range perfInstances {
-		diskInfo := &DiskUsageInfo{}
-		propertyBuilder := wmi.NewWMIPropertyBuilder(instance, diskInfo).
+	for _, instance := range instances {
+		diskInfo := DiskUsageInfo{}
+		inst, err := perfLogicalDiskEx1(instance)
+		if err != nil {
+			return nil, err
+		}
+
+		err = wmi.NewWMIPropertyBuilder(inst, &diskInfo).
 			GetInstanceProperty("Name").
 			GetInstanceProperty("FreeMegabytes").
-			GetInstanceProperty("PercentFreeSpace")
+			GetInstanceProperty("PercentFreeSpace").
+			Extract()
 
-		properties, err := propertyBuilder.GetProperties()
 		if err != nil {
 			return nil, err
 		}
 
-		for _, property := range properties {
-			switch property.Name {
-			case "Name":
-				diskInfo.Name = property.Value.(string)
-			case "FreeMegabytes":
-				diskInfo.FreeMegabytes = property.Value.(uint32)
-			case "PercentFreeSpace":
-				diskInfo.PercentFreeSpace = property.Value.(uint32)
-			}
-		}
+		diskUsageInfos = append(diskUsageInfos, diskInfo)
+	}
 
-		// Only include disks that are actual volumes
-		if slices.Contains(volumeDisks, diskInfo.Name) {
-			disks = append(disks, diskInfo)
+	return diskUsageInfos, nil
+}
+
+func getDisksMetric(whost *host.WmiHost) ([]DiskInfo, error) {
+	diskUsages, err := getDiskUsage(whost)
+	if err != nil {
+		return nil, err
+	}
+
+	diskUsageInfos, err := getDiskUsageInfo(whost)
+	if err != nil {
+		return nil, err
+	}
+
+	var diskInfos []DiskInfo
+
+	diskUsageInfoMap := make(map[string]DiskUsageInfo)
+	for _, diskUsageInfo := range diskUsageInfos {
+		diskUsageInfoMap[diskUsageInfo.Name] = diskUsageInfo
+	}
+
+	for _, diskUsage := range diskUsages {
+		if diskUsageInfo, ok := diskUsageInfoMap[diskUsage.Name]; ok {
+			diskInfos = append(diskInfos, DiskInfo{
+				Name:             diskUsage.Name,
+				Size:             diskUsage.Size,
+				FreeMegabytes:    diskUsageInfo.FreeMegabytes,
+				PercentFreeSpace: diskUsageInfo.PercentFreeSpace,
+			})
 		}
 	}
 
-	return disks, nil
+	return diskInfos, nil
 }

@@ -2,59 +2,60 @@ package services
 
 import (
 	"github.com/microsoft/wmi/pkg/base/host"
+	basewmi "github.com/microsoft/wmi/pkg/wmiinstance"
 	"github.com/microsoft/wmi/server2019/root/cimv2"
 	"github.com/yoezasapoetro/pantoupper/pkg/wmi"
 )
 
 type MemoryInfo struct {
-	Total     uint64 `json:"total"`
-	Available uint64 `json:"available"`
-	Free      uint64 `json:"free"`
+	CommittedBytes           uint64 `json:"total"`
+	AvailableBytes           uint64 `json:"available"`
+	FreeAndZeroPageListBytes uint64 `json:"free"`
 }
 
 type PerfMemory struct {
 	*cimv2.Win32_PerfFormattedData_PerfOS_Memory
 }
 
-func getMemory(whost *host.WmiHost) (*MemoryInfo, error) {
-	queryBuilder := wmi.NewWMIQueryBuilder("Win32_PerfFormattedData_PerfOS_Memory").
-		AddSelectFields([]string{"CommittedBytes", "AvailableBytes", "FreeAndZeroPageListBytes"})
-
-	wmiHandler := wmi.NewWMIHandler(whost).Builder(queryBuilder)
-
-	instances, err := wmiHandler.QueryInstances()
+func memoryEx1(baseinstance *basewmi.WmiInstance) (*PerfMemory, error) {
+	inst, err := cimv2.NewWin32_PerfFormattedData_PerfOS_MemoryEx1(baseinstance)
 	if err != nil {
 		return nil, err
 	}
 
+	return &PerfMemory{inst}, nil
+}
+
+func getMemoryMetric(whost *host.WmiHost) (MemoryInfo, error) {
+	queryBuilder := wmi.NewWMIQueryBuilder("Win32_PerfFormattedData_PerfOS_Memory").
+		AddSelectFields("CommittedBytes", "AvailableBytes", "FreeAndZeroPageListBytes")
+
+	instances, err := wmi.NewWMIHandler(whost).
+		QueryBuilder(queryBuilder).
+		QueryInstances()
+
+	if err != nil {
+		return MemoryInfo{}, err
+	}
+
 	defer instances.Close()
 
-	memoryInfo := &MemoryInfo{}
+	memoryInfo := MemoryInfo{}
 
 	for _, instance := range instances {
-		memory := &PerfMemory{}
-		propertyBuilder := wmi.NewWMIPropertyBuilder(instance, memory).
-			GetInstanceProperty("CommittedBytes").
-			GetInstanceProperty("AvailableBytes").
-			GetInstanceProperty("FreeAndZeroPageListBytes")
-
-		properties, err := propertyBuilder.GetProperties()
+		inst, err := memoryEx1(instance)
 		if err != nil {
-			return nil, err
+			return MemoryInfo{}, err
 		}
 
-		for _, property := range properties {
-			switch property.Name {
-			case "CommittedBytes":
-				comittedBytes := property.Value
-				memoryInfo.Total = comittedBytes.(uint64) * 1024
-			case "AvailableBytes":
-				availableBytes := property.Value
-				memoryInfo.Available = availableBytes.(uint64) * 1024
-			case "FreeAndZeroPageListBytes":
-				freeAndZeroPageListBytes := property.Value
-				memoryInfo.Free = freeAndZeroPageListBytes.(uint64) * 1024
-			}
+		err = wmi.NewWMIPropertyBuilder(inst, &memoryInfo).
+			GetInstanceProperty("CommittedBytes").
+			GetInstanceProperty("AvailableBytes").
+			GetInstanceProperty("FreeAndZeroPageListBytes").
+			Extract()
+
+		if err != nil {
+			return MemoryInfo{}, err
 		}
 	}
 

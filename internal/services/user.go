@@ -2,6 +2,8 @@ package services
 
 import (
 	"github.com/microsoft/wmi/pkg/base/host"
+	basewmi "github.com/microsoft/wmi/pkg/wmiinstance"
+	"github.com/microsoft/wmi/server2019/root/cimv2"
 	"github.com/yoezasapoetro/pantoupper/pkg/wmi"
 )
 
@@ -12,48 +14,84 @@ type UserInfo struct {
 	SID      string `json:"sid"`
 }
 
-func getUserInfo(whost *host.WmiHost) (*UserInfo, error) {
-	queryBuilder := wmi.NewWMIQueryBuilder("Win32_UserAccount").
-		AddFilter("Status", "OK").
-		AddSelectFields([]string{"Domain", "FullName", "Name", "SID"})
+type UserAccount struct {
+	*cimv2.Win32_UserAccount
+}
 
-	wmiHandler := wmi.NewWMIHandler(whost).Builder(queryBuilder)
-
-	instances, err := wmiHandler.QueryInstances()
+/*
+func userAccountEx1(baseinstance *basewmi.WmiInstance) (*UserAccount, error) {
+	wmivm, err := cimv2.NewWin32_UserAccountEx1(baseinstance)
 	if err != nil {
 		return nil, err
 	}
+
+	return &UserAccount{wmivm}, nil
+}
+
+func getUserData(whost *host.WmiHost) (UserInfo, error) {
+	queryBuilder := wmi.NewWMIQueryBuilder("Win32_UserAccount").
+		AddFilter("Status", "OK").
+		AddSelectFields("Domain", "FullName", "Name", "SID")
+
+	instances, err := wmi.NewWMIHandler(whost).
+		QueryBuilder(queryBuilder).
+		QueryInstances()
+
+	if err != nil {
+		return UserInfo{}, err
+	}
 	defer instances.Close()
 
-	var user *UserInfo
+	var user UserInfo
 
 	for _, instance := range instances {
-		userInfo := &UserInfo{}
-		propertyBuilder := wmi.NewWMIPropertyBuilder(instance, userInfo).
+		inst, err := userAccountEx1(instance)
+		if err != nil {
+			return UserInfo{}, err
+		}
+
+		err = wmi.NewWMIPropertyBuilder(inst, &user).
 			GetInstanceProperty("Domain").
 			GetInstanceProperty("FullName").
 			GetInstanceProperty("Name").
-			GetInstanceProperty("SID")
+			GetInstanceProperty("SID").
+			Extract()
 
-		properties, err := propertyBuilder.GetProperties()
 		if err != nil {
-			return nil, err
+			return UserInfo{}, err
 		}
+	}
 
-		for _, property := range properties {
-			switch property.Name {
-			case "Domain":
-				userInfo.Domain = property.Value.(string)
-			case "FullName":
-				userInfo.FullName = property.Value.(string)
-			case "Name":
-				userInfo.Name = property.Value.(string)
-			case "SID":
-				userInfo.SID = property.Value.(string)
+	return user, nil
+}
+*/
+
+func getUserMetric(whost *host.WmiHost) (UserInfo, error) {
+	wmiService := wmi.NewWmiComponentBuilder(whost)
+
+	var user UserInfo
+
+	err := wmiService.
+		WithQuery("Win32_UserAccount", func(builder *wmi.WmiComponentQueryBuilder) *wmi.WmiComponentQueryBuilder {
+			builder.
+				WithFilter("Status", "OK").
+				WithSelectedFields("Domain", "FullName", "Name", "SID")
+
+			return builder
+		}).
+		WithComponentInstance(func(instance *basewmi.WmiInstance) (interface{}, error) {
+			wmivm, err := cimv2.NewWin32_UserAccountEx1(instance)
+			if err != nil {
+				return nil, err
 			}
-		}
 
-		user = userInfo
+			return &UserAccount{wmivm}, nil
+		}).
+		WithResults(&user).
+		Build()
+
+	if err != nil {
+		return UserInfo{}, err
 	}
 
 	return user, nil

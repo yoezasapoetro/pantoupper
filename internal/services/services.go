@@ -5,13 +5,8 @@ import (
 )
 
 type MetricService interface {
-	getMemories() (*MemoryInfo, error)
-	getDisks() ([]*DiskUsageInfo, error)
-	getProcessors() (uint64, error)
-	getSystems() (*SystemInfo, error)
-	getUserInfo() (*UserInfo, error)
-	GetBasicInfo() (*BasicInfo, error)
-	GetDetailInfo() (*DetailInfo, error)
+	GetBasicInfo() (BasicInfo, error)
+	GetDetailInfo() (DetailInfo, error)
 }
 
 type metrics struct {
@@ -19,77 +14,77 @@ type metrics struct {
 }
 
 type BasicInfo struct {
-	UserInfo   *UserInfo   `json:"user_info"`
-	SystemInfo *SystemInfo `json:"system_info"`
+	UserInfo   UserInfo   `json:"user_info"`
+	SystemInfo SystemInfo `json:"system_info"`
 }
 
 type DetailInfo struct {
-	MemoryInfo    *MemoryInfo      `json:"memory_info"`
-	DiskUsageInfo []*DiskUsageInfo `json:"disk_usage_info"`
-	Processors    uint64           `json:"processors"`
+	MemoryInfo    MemoryInfo    `json:"memory_info"`
+	DisksInfo     []DiskInfo    `json:"disks_info"`
+	ProcessorInfo ProcessorInfo `json:"processor_info"`
 }
 
 func New(whost *host.WmiHost) *metrics {
 	return &metrics{whost: whost}
 }
 
-func (m *metrics) getMemories() (*MemoryInfo, error) {
-	return getMemory(m.whost)
+func (m *metrics) getMemory() (MemoryInfo, error) {
+	return getMemoryMetric(m.whost)
 }
 
-func (m *metrics) getDisks() ([]*DiskUsageInfo, error) {
-	return getLogicalDisks(m.whost)
+func (m *metrics) getDisks() ([]DiskInfo, error) {
+	return getDisksMetric(m.whost)
 }
 
-func (m *metrics) getProcessors() (uint64, error) {
-	return getProcessors(m.whost)
+func (m *metrics) getProcessor() (ProcessorInfo, error) {
+	return getProcessorMetric(m.whost)
 }
 
-func (m *metrics) getUserInfo() (*UserInfo, error) {
-	return getUserInfo(m.whost)
+func (m *metrics) getUserInfo() (UserInfo, error) {
+	return getUserMetric(m.whost)
 }
 
-func (m *metrics) getSystems() (*SystemInfo, error) {
-	return getSystemInfo(m.whost)
+func (m *metrics) getSystemMetric() (SystemInfo, error) {
+	return getSystemMetric(m.whost)
 }
 
-func (m *metrics) GetBasicInfo() (*BasicInfo, error) {
+func (m *metrics) GetBasicInfo() (BasicInfo, error) {
 	user, err := m.getUserInfo()
 	if err != nil {
-		return nil, err
+		return BasicInfo{}, err
 	}
 
-	sys, err := m.getSystems()
+	sys, err := m.getSystemMetric()
 	if err != nil {
-		return nil, err
+		return BasicInfo{}, err
 	}
 
-	return &BasicInfo{
+	return BasicInfo{
 		UserInfo:   user,
 		SystemInfo: sys,
 	}, nil
 }
 
-func (m *metrics) GetDetailInfo() (*DetailInfo, error) {
-	memory, err := m.getMemories()
+func (m *metrics) GetDetailInfo() (DetailInfo, error) {
+	memory, err := m.getMemory()
 	if err != nil {
-		return nil, err
+		return DetailInfo{}, err
 	}
 
 	disks, err := m.getDisks()
 	if err != nil {
-		return nil, err
+		return DetailInfo{}, err
 	}
 
-	processors, err := m.getProcessors()
+	processor, err := m.getProcessor()
 	if err != nil {
-		return nil, err
+		return DetailInfo{}, err
 	}
 
-	return &DetailInfo{
+	return DetailInfo{
 		MemoryInfo:    memory,
-		DiskUsageInfo: disks,
-		Processors:    processors,
+		DisksInfo:     disks,
+		ProcessorInfo: processor,
 	}, nil
 }
 
