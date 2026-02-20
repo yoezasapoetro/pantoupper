@@ -1,3 +1,6 @@
-.kiro/*
-.windsurf/rules/*
-bin/*.exe
+*~
+#*
+_obj
+*.tmp
+.idea
+vendor
